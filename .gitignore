@@ -1,0 +1,16 @@
+/.work/
+/build*/
+/.vs/
+/out/
+*.user
+*.exe
+*.zip
+*.mp4
+!/docs/veltrium-preview.mp4
+*.pdb
+*.obj
+*.ilk
+*.suo
+CMakeUserPresets.json
+imgui.ini
+timing.txt

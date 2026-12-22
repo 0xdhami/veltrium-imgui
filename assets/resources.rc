@@ -1,0 +1,8 @@
+#include <winres.h>
+// Embedded fonts, background shader and distribution notices
+101 RCDATA "Inter.ttf"
+102 RCDATA "Symbols.ttf"
+103 RCDATA "silk.hlsl"
+104 RCDATA "Inter-OFL.txt"
+105 RCDATA "Remix-LICENSE.txt"
+106 RCDATA "LICENSE.txt"
