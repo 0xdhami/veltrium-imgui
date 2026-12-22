@@ -9,7 +9,7 @@
 namespace veltrium {
 constexpr float W=832,H=576,top=42,side=152,margin=12,gutter=8;
 constexpr float cardWidth=(W-side-2*margin-gutter)/2;
-constexpr float menuRadius=11,cardRadius=8.5f,popupRadius=9,fieldRadius=6;
+constexpr float menuRadius=6,cardRadius=6,popupRadius=6,fieldRadius=4;
 constexpr ImU32 white=IM_COL32(250,249,255,255),grey=IM_COL32(173,173,180,255);
 constexpr ImU32 black=IM_COL32(16,16,20,255);
 constexpr ImU32 rgb(unsigned value) {

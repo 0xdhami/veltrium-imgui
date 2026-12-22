@@ -27,7 +27,7 @@ The controls demonstrate local UI interactions. Settings last for the current se
 | Switch between fullscreen and windowed mode | F11 |
 | Dismiss a popup or exit | Esc |
 
-The default panel measures 1248 × 864 at 1920 × 1080. It scales to fit smaller displays. Rendering synchronizes with the display and uses a one-frame DXGI queue when available. The native pointer leaves a soft light in the silk. The glass diffuses the trail as it fades from white to the selected accent.
+The default panel measures 1248 × 864 at 1920 × 1080. It scales to fit smaller displays. Rendering synchronizes with the display and uses a one-frame DXGI queue when available. A click leaves a small pulse of light. Moving the pointer draws a narrow highlight with a flowing accent-colored trail. The trail fades independently of the silk animation. Turn off Glow in Settings to stop new trails.
 
 The first three pages follow the recording *ImGui Menu Veltrium | ImGui Blur, Glow & Animated Silk*. The remaining pages are illustrative layouts.
 

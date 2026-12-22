@@ -75,6 +75,9 @@ void checkTrail(ID3D11Device* device) {
         rest(hz/15);
         const auto tip=sample();
         require(tip[center]>base[center]+90 && tip[center+1]>base[center+1]+45,"white head between input events");
+        const int flank=center+9*stride;
+        require(tip[flank+1]<tip[center+1]-28 && tip[flank+2]>base[flank+2]+65,
+                "narrow highlight with colored edges");
         rest(hz/6);
         const auto tail=sample();
         require(tail[center+2]>base[center+2]+90 && tail[center+1]<base[center+1]+25,"colored trail");
@@ -82,6 +85,17 @@ void checkTrail(ID3D11Device* device) {
         require(sample()==base,"clean fade with paused silk");
         gfx::pointerLight({},false,step);
     }
+    // A stationary click must leave a small highlight even without a drag.
+    gfx::pointerLight({490,134},true,1.f/60);
+    require(sample()==base,"stationary cursor created a mark");
+    gfx::pointerLight({490,134},true,1.f/60,true);
+    const auto tap=sample();
+    require(tap[center+1]>base[center+1]+90 && tap[center+1]>tap[center+4*12+1]+55,"localized tap");
+    for (int i=0;i<13;++i) gfx::pointerLight({490,134},true,1.f/60);
+    const auto afterTap=sample();
+    require(afterTap[center+2]>base[center+2]+30 && afterTap[center+1]<tap[center+1]-40,"tap transition");
+    for (int i=0;i<60;++i) gfx::pointerLight({490,134},true,1.f/60);
+    require(sample()==base,"tap failed to dissipate");
     // A slower fourth lap overlaps a brighter, older stroke. Adjacent points
     // must fade together even where the two passes have equal brightness.
     std::array<decltype(sample()),std::size(presets)> clean{};
@@ -124,6 +138,8 @@ void exercise() {
     click(462,83);require(!left[0].enabled,"switch");
     click(462,83);require(left[0].enabled,"switch on");
     click(466,195);require(left[1].rows[0].checked,"checkbox");
+    click(466,195);require(!left[1].rows[0].checked,"checkbox reverse");
+    click(466,195);require(left[1].rows[0].checked,"checkbox restart");
     click(448,231);require(std::abs(left[1].rows[1].value-6.6f)<.2f,"smoothing");
     click(406,255);
     require(menu.pop.active() && menu.pop.reveal>0 && menu.pop.reveal<.4f,"dropdown opening");

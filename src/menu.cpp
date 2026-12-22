@@ -174,7 +174,7 @@ void rail() {
         const float a=animate("##current",highlight,16);
         const float b=animate("##hot",hit.over,19);
         const Rect plate{14-b*2,y-15.8f,122+4*b,31.6f};
-        fill(plate,fade(rgb(0x09090c),.38f*a+.19f*b),7);
+        fill(plate,fade(rgb(0x09090c),.38f*a+.19f*b),5);
         glow(32,y,17,menu.first,a*.2f);
         symbol(static_cast<Symbol>(int(Symbol::Legit)+i),32,y,14.35f+b*.65f,
                blend(blend(fade(white,.64f),white,b*.5f),menu.first,a));
@@ -362,7 +362,7 @@ void frame() {
     input();
     menu.show=approach(menu.show,menu.visible?1.f:0.f);
     const bool track=menu.visible && menu.glow && !menu.dragging && Rect{0,0,W,H}.contains(ui.mouse);
-    gfx::pointerLight(ui.mouse,track,dt());
+    gfx::pointerLight(ui.mouse,track,dt(),ImGui::IsMouseClicked(0));
     if (menu.show>0) {
         if (menu.animate) menu.time+=dt();
         menu.age+=dt();

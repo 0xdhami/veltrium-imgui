@@ -11,6 +11,19 @@ void dot(float x,float y,float r,ImU32 ink) {
 void outline(Rect r,float radius,ImU32 ink) {
     ui.draw->AddRect(ui.at(r.x,r.y),ui.at(r.end(),r.bottom()),ink,ui.scale*radius,0,.85f*ui.scale);
 }
+void checkbox(Rect box,bool checked,bool hovered,bool compact) {
+    // A single reversible timeline keeps rapid clicks continuous.
+    auto& progress=*ImGui::GetStateStorage()->GetFloatRef(ImGui::GetID("checkFill"),checked?1.f:0.f);
+    progress=sat(progress+dt()*(checked?1.f/.19f:-1.f/.155f));
+    const float tint=ease(progress/.83f);
+    const float tick=ease((progress-.18f)/.82f);
+    const float x=box.x+box.w*.5f,y=box.y+box.h*.5f;
+    const auto bg=compact?fade(black,.48f):fade(rgb(0x202024),hovered?.85f:.53f);
+    ramp(box,blend(bg,menu.first,tint),blend(bg,menu.second,tint),3);
+    if (!compact) glow(x,y,19,menu.first,.17f*tint);
+    if (tick>0) symbol(Symbol::Check,x,y,(compact?8.f:9.f)*mix(.64f,1.f,tick),
+                       fade(menu.first==IM_COL32_WHITE?black:white,tick));
+}
 void field(Rect r,bool hot) {
     fill(r,fade(black,hot?.22f:.11f),fieldRadius);
     outline(r,fieldRadius,fade(white,hot?.18f:.035f));
@@ -113,15 +126,8 @@ void list(Popup& p,Rect visible,float open) {
         const auto hit=coverage>=10.5f?button("item",{r.x+3,y-10.5f,r.w-6,21}):Hit{};
         const bool selected=multi?(row.choice&(1<<i))!=0:row.choice==i;
         const float hover=animate("hover",hit.over,24);
-        fill({r.x+4,y-10,r.w-8,20},fade(white,mix(selected?.06f:0,.13f,hover)),5);
-        if (multi) {
-            const Rect box{r.x+9,y-6,12,12};
-            fill(box,fade(black,.48f),3);
-            if (selected) {
-                ramp(box,menu.first,menu.second,3);
-                symbol(Symbol::Check,r.x+15,y,8,menu.first==IM_COL32_WHITE?black:white);
-            }
-        }
+        fill({r.x+4,y-10,r.w-8,20},fade(white,mix(selected?.06f:0,.13f,hover)),3);
+        if (multi) checkbox({r.x+9,y-6,12,12},selected,hit.over,true);
         label(r.x+(multi?28:10),y,row.items[i],white,11.6f);
         transform(first,r.x,y,1,ease(coverage/13.f));
         ImGui::PopID();
@@ -219,12 +225,7 @@ void renderRow(Row& row,float x,float cy,float right) {
         bool& value=row.linked?*row.linked:row.checked;
         const auto hit=button("check",{x,cy-12,right-x,24});
         if (hit.click) value=!value;
-        const float t=animate("checkFill",value,24);
-        const Rect box{right-15,cy-7.5f,15,15};
-        const auto bg=fade(rgb(0x202024),hit.over?.85f:.53f);
-        ramp(box,blend(bg,menu.first,t),blend(bg,menu.second,t),3);
-        glow(right-7.5f,cy,19,menu.first,.17f*t);
-        if (t>.01f) symbol(Symbol::Check,right-7.5f,cy,9*t,fade(menu.first==IM_COL32_WHITE?black:white,t));
+        checkbox({right-15,cy-7.5f,15,15},value,hit.over,false);
         break;
     }
     case Type::Slider:case Type::Range:slider(row,r.x,cy,right);break;

@@ -27,51 +27,16 @@ ComPtr<ID3D11VertexShader> triangle;
 ComPtr<ID3D11Buffer> params;
 ComPtr<ID3D11DeviceContext> context;
 Target targets[2];
-constexpr int fieldW=width/4,fieldH=height/4;
-constexpr int decayHz=30;
-constexpr float decayStep=1.f/decayHz;
-constexpr float lightCutoff=.0035f;
-// Store the peak of the overlapping fades at each future sample, rather
-// than giving a texel to one stroke. Interpolate at the actual display rate.
-template<int HoldMs,int FadeMs>
-struct Envelope {
-    // Reserve both endpoints around the current fractional frame.
-    static constexpr int N=((HoldMs+FadeMs)*decayHz+999)/1000+2;
-    std::array<float,N> levels{};
-
-    void advance(int steps) {
-        if (steps>=N) {levels.fill(0);return;}
-        std::move(levels.begin()+steps,levels.end(),levels.begin());
-        std::fill_n(levels.end()-steps,steps,0.f);
-    }
-    void add(float energy,float age) {
-        constexpr float hold=HoldMs/1000.f,duration=FadeMs/1000.f;
-        for (int k=0;k<N;++k) {
-            const float u=std::clamp((age+k*decayStep-hold)/duration,0.f,1.f);
-            const float weight=1-u*u*(3-2*u);
-            levels[k]=std::max(levels[k],energy*weight);
-        }
-    }
-    float value(float fraction) const {
-        return levels[0]+fraction*(levels[1]-levels[0]);
-    }
-};
 struct Trail {
-    ImVec2 tip{};
+    Target buffers[2][2];
+    ComPtr<ID3D11PixelShader> shader;
+    ComPtr<ID3D11SamplerState> sampler;
+    ImVec2 raw{},first{},second{},tip{};
+    float idle=0;
+    int current=0;
     bool tracking=false,visible=false;
-    float phase=0;
-    struct Stroke {
-        Envelope<160,740> color;
-        Envelope<18,142> white;
-    };
-    std::array<Stroke,fieldW*fieldH> field{};
-    struct Light {float color,white;bool active;};
-    std::array<Light,fieldW*fieldH> light{};
-    std::array<unsigned short,fieldW*fieldH> pixels{};
 };
 Trail trail;
-ComPtr<ID3D11Texture2D> trailMap;
-ComPtr<ID3D11ShaderResourceView> trailView;
 ImU32 lastPrimary=0,lastSecondary=0;
 float lastTime=-1;
 
@@ -181,10 +146,28 @@ bool pipeline(ID3D11Device* device) {
             FAILED(device->CreateRenderTargetView(image.Get(),nullptr,&surface.rtv)) ||
             FAILED(device->CreateShaderResourceView(image.Get(),nullptr,&surface.srv))) return false;
     }
-    desc.Width=fieldW;desc.Height=fieldH;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-    desc.Format=DXGI_FORMAT_R8G8_UNORM;
-    if (FAILED(device->CreateTexture2D(&desc,nullptr,&trailMap)) ||
-        FAILED(device->CreateShaderResourceView(trailMap.Get(),nullptr,&trailView))) return false;
+    desc.Width=width/2;desc.Height=height/2;
+    for (auto& pair:trail.buffers) {
+        for (auto& target:pair) {
+            desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+            ComPtr<ID3D11Texture2D> image;
+            if (FAILED(device->CreateTexture2D(&desc,nullptr,&image)) ||
+                FAILED(device->CreateRenderTargetView(image.Get(),nullptr,&target.rtv)) ||
+                FAILED(device->CreateShaderResourceView(image.Get(),nullptr,&target.srv))) return false;
+        }
+    }
+    D3D11_SAMPLER_DESC sampler{};
+    sampler.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D11_TEXTURE_ADDRESS_BORDER;
+    sampler.ComparisonFunc=D3D11_COMPARISON_NEVER;
+    sampler.MaxAnisotropy=1;
+    if (FAILED(device->CreateSamplerState(&sampler,&trail.sampler))) return false;
+    if (FAILED(D3DCompile(shader.data,shader.size,"wake",nullptr,nullptr,"advect","ps_4_0",
+                          D3DCOMPILE_OPTIMIZATION_LEVEL3,0,ps.ReleaseAndGetAddressOf(),errors.ReleaseAndGetAddressOf()))) {
+        if (errors) OutputDebugStringA(static_cast<const char*>(errors->GetBufferPointer()));
+        return false;
+    }
+    if (FAILED(device->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&trail.shader))) return false;
     device->GetImmediateContext(&context);
     return createTextShader(device);
 }
@@ -227,14 +210,9 @@ bool fonts() {
 bool init(ID3D11Device* device) { return pipeline(device) && fonts(); }
 void release() {
     lastTime=-1;
-    trail.tracking=trail.visible=false;
-    trail.phase=0;
-    trail.field.fill({});
-    trail.light.fill({});
-    trail.pixels.fill(0);
     if (context) context->ClearState();
     for (auto& target:targets) target={};
-    trailView.Reset();trailMap.Reset();
+    trail={};
     silk.Reset();triangle.Reset();params.Reset();textShader.Reset();textSampler.Reset();context.Reset();
 }
 
@@ -252,7 +230,7 @@ void renderSilk(ImU32 primary,ImU32 secondary,float time) {
     if (trail.visible) {
         data.params.z=1;
         c->PSSetSamplers(0,1,textSampler.GetAddressOf());
-        c->PSSetShaderResources(0,1,trailView.GetAddressOf());
+        c->PSSetShaderResources(0,1,trail.buffers[trail.current][1].srv.GetAddressOf());
     }
     for (auto& surface:targets) {
         if (data.params.y>0) {viewport.Width=float(width/3);viewport.Height=float(height/3);}
@@ -267,76 +245,66 @@ void renderSilk(ImU32 primary,ImU32 secondary,float time) {
     c->PSSetShaderResources(0,1,&empty);
 }
 ImTextureID texture(bool frosted) { return reinterpret_cast<ImTextureID>(targets[frosted].srv.Get()); }
-void pointerLight(ImVec2 pos,bool active,float elapsed) {
-    // Sweep the whole input segment, including between slow display frames.
-    const ImVec2 b{pos.x*.25f,pos.y*.25f};
-    const auto a=trail.tracking && active?trail.tip:b;
-    trail.tip=b;
-    trail.tracking=active;
-    const float dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
-    const bool moved=active && d2>.001f;
-    if (!moved && !trail.visible) return;
-    const auto smooth=[](float t) {t=std::clamp(t,0.f,1.f);return t*t*(3-2*t);};
-    trail.phase+=elapsed;
-    const int steps=int(trail.phase/decayStep);
-    trail.phase-=steps*decayStep;
-    if (steps) {
-        for (size_t i=0;i<trail.light.size();++i) {
-            if (!trail.light[i].active) continue;
-            trail.field[i].color.advance(steps);
-            trail.field[i].white.advance(steps);
+void pointerLight(ImVec2 pos,bool active,float elapsed,bool tapped) {
+    auto& w=trail;
+    if (!w.tracking && active) w.raw=w.first=w.second=w.tip=pos;
+    const bool moved=active && (w.raw.x!=pos.x || w.raw.y!=pos.y);
+    w.tracking=active;
+    tapped=tapped && active;
+    const auto start=w.tip;
+    if (active) {
+        // Smooth only the ink source. Integrate the input segment in small
+        // time steps so a rapid sweep draws the same arc at 60 and 240 Hz.
+        const int steps=std::clamp(int(std::ceil(elapsed*600)),1,40);
+        const float gain=1-std::exp(-elapsed*65/steps);
+        const auto lerp=[](ImVec2 a,ImVec2 b,float t) {
+            return ImVec2{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t};
+        };
+        for (int i=1;i<=steps;++i) {
+            w.first=lerp(w.first,lerp(w.raw,pos,float(i)/steps),gain);
+            w.second=lerp(w.second,w.first,gain);
+            w.tip=lerp(w.tip,w.second,gain);
         }
+        w.raw=pos;
     }
-    if (moved) {
-        constexpr float sigma=22.5f*.25f;
-        constexpr int radius=19;
-        const int x0=std::max(0,int(std::min(a.x,b.x))-radius);
-        const int x1=std::min(fieldW,int(std::max(a.x,b.x))+radius+1);
-        const int y0=std::max(0,int(std::min(a.y,b.y))-radius);
-        const int y1=std::min(fieldH,int(std::max(a.y,b.y))+radius+1);
-        const float strength=smooth(std::sqrt(d2)/std::max(.001f,elapsed*150));
-        for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x) {
-            const float px=x+.5f-a.x,py=y+.5f-a.y;
-            const float t=std::clamp((px*dx+py*dy)/d2,0.f,1.f);
-            const float ex=px-t*dx,ey=py-t*dy;
-            const float squared=ex*ex+ey*ey;
-            if (squared>radius*radius) continue;
-            const float next=strength*std::exp(-squared/(2*sigma*sigma));
-            if (next<lightCutoff) continue;
-            const int index=y*fieldW+x;
-            trail.light[index].active=true;
-            auto& cell=trail.field[index];
-            const float age=elapsed*(1-t)-trail.phase;
-            cell.color.add(next,age);
-            cell.white.add(next,age);
-        }
+    const float dx=w.tip.x-start.x,dy=w.tip.y-start.y;
+    const bool emit=tapped || dx*dx+dy*dy>144*elapsed*elapsed;
+    if (!emit && !w.visible) return;
+    w.idle=(moved || tapped)?0:w.idle+elapsed;
+    if (w.idle>=1.03f) {
+        w.visible=false;
+        lastTime=-1;
+        return;
     }
-    // Filter brightness separately from hue so overlapping strokes do not blink.
-    const float attack=1.f-std::exp(-elapsed*29.f);
-    const float fraction=trail.phase/decayStep;
-    bool visible=false;
-    for (size_t i=0;i<trail.pixels.size();++i) {
-        auto& light=trail.light[i];
-        if (!light.active) continue;
-        const auto& cell=trail.field[i];
-        const float target=cell.color.value(fraction);
-        if (target<lightCutoff) {
-            trail.pixels[i]=0;
-            light={};
-            trail.field[i]={};
-            continue;
-        }
-        visible=true;
-        const float white=cell.white.value(fraction);
-        light.color=std::min(target,light.color+(target-light.color)*attack);
-        light.white=std::min(white,light.white+(white-light.white)*attack);
-        const unsigned intensity=static_cast<unsigned>(light.color*255+.5f);
-        const unsigned highlight=static_cast<unsigned>(light.white*255+.5f);
-        trail.pixels[i]=static_cast<unsigned short>(intensity|(highlight<<8));
+    auto* c=context.Get();
+    auto& read=w.buffers[w.current];
+    auto& write=w.buffers[1-w.current];
+    if (!w.visible) {
+        constexpr float zero[4]{};
+        for (const auto& target:read) c->ClearRenderTargetView(target.rtv.Get(),zero);
     }
-    trail.visible=visible;
-    if (visible) context->UpdateSubresource(trailMap.Get(),0,nullptr,trail.pixels.data(),fieldW*2,0);
-    else lastTime=-1; // redraw the last clean frame when the silk is paused
+    const D3D11_VIEWPORT viewport{0,0,float(width/2),float(height/2),0,1};
+    c->RSSetViewports(1,&viewport);
+    c->IASetInputLayout(nullptr);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->VSSetShader(triangle.Get(),nullptr,0);
+    c->PSSetShader(w.shader.Get(),nullptr,0);
+    c->PSSetSamplers(0,1,w.sampler.GetAddressOf());
+    const Constants input{{start.x,start.y,w.tip.x,w.tip.y},{active?pos.x:0,active?pos.y:0,
+                           w.tip.x-w.first.x,w.tip.y-w.first.y},
+                          {elapsed,tapped?1.f:0.f,w.idle,0}};
+    c->UpdateSubresource(params.Get(),0,nullptr,&input,0,0);
+    c->PSSetConstantBuffers(0,1,params.GetAddressOf());
+    ID3D11ShaderResourceView* views[]{read[0].srv.Get(),read[1].srv.Get()};
+    ID3D11RenderTargetView* outputs[]{write[0].rtv.Get(),write[1].rtv.Get()};
+    c->PSSetShaderResources(1,2,views);
+    c->OMSetRenderTargets(2,outputs,nullptr);
+    c->Draw(3,0);
+    c->OMSetRenderTargets(0,nullptr,nullptr);
+    ID3D11ShaderResourceView* empty[2]{};
+    c->PSSetShaderResources(1,2,empty);
+    w.current=1-w.current;
+    w.visible=true;
 }
 void textPass(ImDrawList* draw,bool start) {
     draw->AddCallback(start?bindTextShader:ImDrawCallback_ResetRenderState,nullptr);
